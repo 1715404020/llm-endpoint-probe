@@ -1,6 +1,9 @@
 """Tests for the endpoint probe core and report aggregation."""
 
+import io
+import urllib.error
 from collections import deque
+from unittest.mock import MagicMock, patch
 
 from llm_endpoint_probe import EndpointProbe, build_report
 from llm_endpoint_probe.reporter import alert_dead
@@ -70,3 +73,60 @@ def test_alert_dead():
     dead = alert_dead(report, threshold=0.8)
     assert "down" in dead
     assert "up" not in dead
+
+
+# --- network path tests (urllib.request, mocked) ---
+
+
+def test_check_200_with_choices():
+    probe = EndpointProbe(name="p", base_url="https://example.com/v1", api_key="k", model="m")
+    resp = MagicMock()
+    resp.status = 200
+    resp.read.return_value = b'{"choices": [{"message": {"content": "ok"}}]}'
+    resp.__enter__.return_value = resp
+    with patch("llm_endpoint_probe.probe.urllib.request.urlopen", return_value=resp):
+        result = probe.check()
+    assert result.ok is True
+    assert result.status == 200
+    assert result.error is None
+
+
+def test_check_200_without_choices():
+    probe = EndpointProbe(name="p", base_url="https://example.com/v1", api_key="k", model="m")
+    resp = MagicMock()
+    resp.status = 200
+    resp.read.return_value = b'{"error": "quota exceeded"}'
+    resp.__enter__.return_value = resp
+    with patch("llm_endpoint_probe.probe.urllib.request.urlopen", return_value=resp):
+        result = probe.check()
+    assert result.ok is False
+    assert result.status == 200
+    assert "not valid JSON" not in (result.error or "")
+    assert "choices" not in (result.error or "")
+
+
+def test_check_429_http_error():
+    probe = EndpointProbe(name="p", base_url="https://example.com/v1", api_key="k", model="m")
+    exc = urllib.error.HTTPError(
+        url="https://example.com/v1/chat/completions",
+        code=429,
+        msg="Too Many Requests",
+        hdrs={},
+        fp=io.BytesIO(b'{"error": "rate limited"}'),
+    )
+    with patch("llm_endpoint_probe.probe.urllib.request.urlopen", side_effect=exc):
+        result = probe.check()
+    assert result.ok is False
+    assert result.status == 429
+    assert "HTTP 429" in (result.error or "")
+
+
+def test_check_connection_error():
+    probe = EndpointProbe(name="p", base_url="https://example.com/v1", api_key="k", model="m")
+    with patch(
+        "llm_endpoint_probe.probe.urllib.request.urlopen",
+        side_effect=urllib.error.URLError("conn refused"),
+    ):
+        result = probe.check()
+    assert result.ok is False
+    assert "URLError" in (result.error or "")

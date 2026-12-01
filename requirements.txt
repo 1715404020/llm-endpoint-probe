@@ -1,0 +1,6 @@
+# No third-party dependencies.
+#
+# llm-endpoint-probe uses only the Python standard library (urllib, json,
+# dataclasses, collections). There is nothing to install beyond the package
+# itself — this file is intentionally empty to make that fact explicit and
+# machine-checkable.

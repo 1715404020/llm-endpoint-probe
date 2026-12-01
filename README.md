@@ -12,6 +12,10 @@ A provider can list models fine and still fail every completion (quota exhausted
 
 ## Install
 
+Zero third-party dependencies — the probe uses only the Python 3.8+ standard
+library (`urllib`, `json`, `dataclasses`). No `requirements.txt` entries, no
+`pip install` of any third-party package beyond the package itself.
+
 ```bash
 pip install llm-endpoint-probe
 ```

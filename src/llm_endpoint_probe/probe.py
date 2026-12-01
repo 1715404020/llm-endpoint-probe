@@ -9,19 +9,21 @@ A real LLM health check needs three signals per provider:
 This module implements all three as a rolling-window probe. It deliberately
 fires a real ``max_tokens: 1`` completion instead of pinging the models list,
 because a provider can list models fine and still fail every completion.
+
+The probe uses only the Python standard library (``urllib.request``), so there
+are zero third-party dependencies — no ``pip install`` step beyond the package
+itself.
 """
 
 from __future__ import annotations
 
+import json
 import time
+import urllib.error
+import urllib.request
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
-
-try:
-    import requests
-except ImportError:  # pragma: no cover - requests is a hard dependency
-    requests = None
 
 
 @dataclass
@@ -70,38 +72,49 @@ class EndpointProbe:
         status: Any = None
         error: Optional[str] = None
 
-        if requests is None:
-            result = ProbeResult(self.name, False, "no-requests", time.monotonic() - t0,
-                                 error="requests library not installed")
-            self._record(result)
-            return result
+        body = json.dumps(
+            {
+                "model": self.model,
+                "messages": [{"role": "user", "content": "ping"}],
+                "max_tokens": 1,
+            }
+        ).encode("utf-8")
+
+        req = urllib.request.Request(
+            f"{self.base_url}/chat/completions",
+            data=body,
+            headers={
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
 
         try:
-            resp = requests.post(
-                f"{self.base_url}/chat/completions",
-                headers={"Authorization": f"Bearer {self.api_key}"},
-                json={
-                    "model": self.model,
-                    "messages": [{"role": "user", "content": "ping"}],
-                    "max_tokens": 1,
-                },
-                timeout=timeout,
-            )
-            status = resp.status_code
-            if resp.status_code == 200:
-                # Some providers return 200 with an error object in the body.
-                # A win requires a real ``choices`` payload.
-                try:
-                    ok = "choices" in resp.json()
-                except ValueError:
-                    ok = False
-                    error = "200 but body was not valid JSON"
-            else:
-                # Log enough of the body to tell "wrong model id" from "auth
-                # dead" from "server on fire".
-                body_snippet = (resp.text or "").strip().replace("\n", " ")[:80]
-                error = f"HTTP {resp.status_code}: {body_snippet}" if body_snippet else f"HTTP {resp.status_code}"
-        except requests.RequestException as exc:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                status = resp.status
+                raw = resp.read()
+                if status == 200:
+                    # Some providers return 200 with an error object in the body.
+                    # A win requires a real ``choices`` payload.
+                    try:
+                        ok = "choices" in json.loads(raw.decode("utf-8", "replace"))
+                    except ValueError:
+                        ok = False
+                        error = "200 but body was not valid JSON"
+                else:
+                    # Log enough of the body to tell "wrong model id" from "auth
+                    # dead" from "server on fire".
+                    snippet = raw.decode("utf-8", "replace").strip().replace("\n", " ")[:80]
+                    error = f"HTTP {status}: {snippet}" if snippet else f"HTTP {status}"
+        except urllib.error.HTTPError as exc:
+            # urllib raises HTTPError for 4xx/5xx; capture status + body snippet.
+            status = exc.code
+            raw = exc.read()
+            snippet = raw.decode("utf-8", "replace").strip().replace("\n", " ")[:80]
+            error = f"HTTP {status}: {snippet}" if snippet else f"HTTP {status}"
+        except (urllib.error.URLError, OSError, TimeoutError) as exc:
+            # Connection refused, DNS failure, timeout, TLS error, etc.
             status = str(exc)[:80]
             error = f"{type(exc).__name__}: {str(exc)[:120]}"
 

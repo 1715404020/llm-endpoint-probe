@@ -7,7 +7,7 @@ name = "llm-endpoint-probe"
 version = "0.1.0"
 description = "A minimal endpoint health probe for LLM providers behind an OpenAI-compatible gateway."
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.8"
 license = { text = "MIT" }
 authors = [{ name = "Guofan" }]
 keywords = ["llm", "openai", "endpoint-health", "monitoring", "failover", "gateway"]
@@ -17,9 +17,7 @@ classifiers = [
     "Operating System :: OS Independent",
     "Topic :: System :: Monitoring",
 ]
-dependencies = [
-    "requests>=2.28",
-]
+dependencies = []
 
 [project.optional-dependencies]
 dev = [
